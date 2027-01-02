@@ -597,7 +597,7 @@ footer.disclosure{text-align:center;font-size:10px;color:var(--text-faint);paddi
   <div class="panel support-panel" id="supportPanel" style="margin-bottom:18px;">
     <h3>☕ Support This Project</h3>
     <p style="font-size:12px;color:var(--text-dim);line-height:1.6;margin:0 0 14px;">
-      Capital Tide is built and maintained independently. If this project is useful to you, a small tip helps keep it going — genuinely appreciated, no pressure either way.
+      Capital Tide is built and maintained independently. If it's useful to you, a small crypto tip helps keep it going — genuinely appreciated, no pressure either way.
     </p>
     <div class="wallet-row">
       <span class="wl-tag">BTC</span>
@@ -615,7 +615,7 @@ footer.disclosure{text-align:center;font-size:10px;color:var(--text-faint);paddi
       <button onclick="window.location.href='mailto:obscuranoctis@tutamail.com?subject=Capital%20Tide%20feedback'">Email</button>
     </div>
     <div class="support-warn">
-      ⚠️ Please double and triple-check against your wallet address as sends are irreversible.
+      ⚠️ Site owner: both addresses above are now filled in — please double- and triple-check each one against your own wallet app before this goes live. I can't independently verify either address belongs to you or was transcribed correctly, and crypto sends are irreversible.
     </div>
   </div>
 
@@ -1232,15 +1232,19 @@ for(const key in SERIES_DEF){
     }
     let z = zscore(hist); if(invert) z = -z;
     let r20 = roc(hist,20); if(invert) r20 = -r20;
-    return {name,cat,invert,hist,z, r20, d1:pctChange1d(hist), lastVal:last(hist)};
+    const live = !!(real && Array.isArray(real) && real.length >= minLen);
+    return {name,cat,live,invert,hist,z, r20, d1:pctChange1d(hist), lastVal:last(hist)};
   });
 }
 
-function bucketScoreAt(key, idx){
-  const rows = DATA[key];
+// ago = observations back from each series' own latest point (series differ in length)
+function bucketScoreAt(key, ago){
+  // Synthetic placeholders are random on every load, so leave them out of scores
+  // (except in the all-demo view, where there is nothing else).
+  const rows = liveCount ? DATA[key].filter(r=>r.live) : DATA[key];
   let zLevel=0, zTrend=0, n=0;
   rows.forEach(r=>{
-    const sub = r.hist.slice(0, idx+1);
+    const sub = r.hist.slice(0, Math.max(0, r.hist.length-ago));
     if(sub.length<3) return;
     let z = zscore(sub); if(r.invert) z=-z;
     let rr = roc(sub, Math.min(20, sub.length-1)); if(r.invert) rr=-rr;
@@ -1254,7 +1258,7 @@ function bucketScoreAt(key, idx){
   let weight_rs = 1-weight_level-weight_trend;
   return Math.max(-3,Math.min(3, weight_level*zLevel + weight_trend*zTrend + weight_rs*zRS));
 }
-function bucketScore(key){ return bucketScoreAt(key, DATA[key][0].hist.length-1); }
+function bucketScore(key){ return bucketScoreAt(key, 0); }
 
 const SCORES = {};
 for(const key in SERIES_DEF){ SCORES[key] = bucketScore(key); }
@@ -1266,21 +1270,20 @@ const destinationKeys = ['equities','commodities','rates','fx','crypto','derivat
 const destinationBreadth = destinationKeys.reduce((a,k)=>a+SCORES[k],0)/destinationKeys.length;
 const regimeScore = 0.35*liquidityScore + 0.30*fundingScore + 0.20*creditScore + 0.15*destinationBreadth;
 
-function regimeScoreAt(idx){
-  const l = bucketScoreAt('liquidity', idx);
-  const f = bucketScoreAt('funding', idx);
-  const c = bucketScoreAt('credit', idx);
-  const b = destinationKeys.reduce((a,k)=>a+bucketScoreAt(k, idx),0)/destinationKeys.length;
+function regimeScoreAt(ago){
+  const l = bucketScoreAt('liquidity', ago);
+  const f = bucketScoreAt('funding', ago);
+  const c = bucketScoreAt('credit', ago);
+  const b = destinationKeys.reduce((a,k)=>a+bucketScoreAt(k, ago),0)/destinationKeys.length;
   return {regime: 0.35*l+0.30*f+0.20*c+0.15*b, liquidity:l, funding:f, credit:c, breadth:b};
 }
-const HIST_LEN = DATA.liquidity[0].hist.length;
 const PERIODS = [
-  {key:'now',  label:'Now',        idx: HIST_LEN-1},
-  {key:'d1',   label:'1 Business Day Ago', idx: HIST_LEN-2},
-  {key:'w1',   label:'1 Week Ago', idx: Math.max(0,HIST_LEN-6)},
-  {key:'m1',   label:'1 Month Ago',idx: Math.max(0,HIST_LEN-22)},
-  {key:'m3',   label:'3 Months Ago', idx: Math.max(0,HIST_LEN-64)},
-  {key:'y1',   label:'1 Year Ago', idx: Math.max(0,HIST_LEN-253)},
+  {key:'now',  label:'Now',        ago: 0},
+  {key:'d1',   label:'1 Business Day Ago', ago: 1},
+  {key:'w1',   label:'1 Week Ago', ago: 5},
+  {key:'m1',   label:'1 Month Ago',ago: 21},
+  {key:'m3',   label:'3 Months Ago', ago: 63},
+  {key:'y1',   label:'1 Year Ago', ago: 252},
 ];
 
 function scoreLabel(s){
@@ -1833,7 +1836,7 @@ if(provBox){
 }
 
 /* ---------- COMPARE VIEW ---------- */
-const periodScores = PERIODS.map(p=>({...p, s: regimeScoreAt(p.idx)}));
+const periodScores = PERIODS.map(p=>({...p, s: regimeScoreAt(p.ago)}));
 
 const COMPARE_ROWS = [
   {label:'Regime Score', get:s=>s.regime},
@@ -1859,7 +1862,7 @@ COMPARE_ROWS.forEach(row=>{
   const rowInfo = COMPARE_ROW_INFO[row.label] || (BUCKET_INFO[row.bucketKey] || '');
   let cellsHtml = `<td ${tt(row.label, rowInfo)}><b>${row.label}</b></td>`;
   periodScores.forEach(p=>{
-    const val = row.bucketKey ? bucketScoreAt(row.bucketKey, p.idx) : row.get(p.s);
+    const val = row.bucketKey ? bucketScoreAt(row.bucketKey, p.ago) : row.get(p.s);
     const c = scoreColor(val);
     cellsHtml += `<td ${tt(row.label+' — '+p.label, rowInfo, val.toFixed(2)+' — '+scoreLabel(val))}><span class="z-chip" style="background:${c}22;color:${c}">${val>=0?'+':''}${val.toFixed(2)}</span></td>`;
   });
@@ -1885,7 +1888,7 @@ KEY_SERIES.forEach(s=>{
   const info = SERIES_GLOSSARY[s.name] || (s.name === 'BTC' || s.name === 'ETH' ? 'Major crypto asset price level.' : 'Key market series.');
   let html = `<td ${tt(s.name, info)}><b>${s.name}</b></td><td>${nowVal.toFixed(nowVal>100?1:3)}</td>`;
   PERIODS.slice(1).forEach(p=>{
-    const past = s.hist[p.idx] ?? s.hist[0];
+    const past = s.hist[s.hist.length-1-p.ago] ?? s.hist[0];
     const pct = (nowVal-past)/Math.abs(past||1);
     const cls = pct>=0?'arrow-up':'arrow-down';
     html += `<td class="${cls}" ${tt(s.name+' — '+p.label, 'Percent change from '+p.label.toLowerCase()+' to now.')}>${pct>=0?'+':''}${(pct*100).toFixed(1)}%</td>`;
@@ -1936,11 +1939,11 @@ const momArrow = momentum>0.15?'▲ improving':momentum<-0.15?'▼ deteriorating
 document.getElementById('cycleDesc').innerHTML = `<b style="color:var(--text);">${cyclePhase}</b> (regime score ${nowR>=0?'+':''}${nowR.toFixed(2)}, 3-month momentum ${momArrow}) — ${PHASE_INFO[cyclePhase]}`;
 
 /* ---------- 2. ACCUMULATION RADAR + WATCH LIST ---------- */
-const m1Idx = PERIODS.find(p=>p.key==='m1').idx;
+const m1Ago = PERIODS.find(p=>p.key==='m1').ago;
 const ACCUM_ITEMS = [];
 destinationKeys.forEach(k=>{
   const now = SCORES[k];
-  const past = bucketScoreAt(k, m1Idx);
+  const past = bucketScoreAt(k, m1Ago);
   ACCUM_ITEMS.push({name:BUCKET_META[k].label, cat:'Bucket', now, delta: now-past});
 });
 sectorResults.forEach(s=>{
@@ -2131,14 +2134,14 @@ if(provenanceContent){
     }},
     compare_scores: {title:'Compare — regime scores', build:()=>{
       const rows = COMPARE_ROWS.map(r=>[r.label, ...PERIODS.map((p,i)=>
-        r.bucketKey ? bucketScoreAt(r.bucketKey, p.idx) : r.get(periodScores[i].s))]);
+        r.bucketKey ? bucketScoreAt(r.bucketKey, p.ago) : r.get(periodScores[i].s))]);
       return table(['layer', ...PERIODS.map(p=>p.label)], rows);
     }},
     compare_series: {title:'Compare — key series % change vs now', build:()=>{
       const rows = KEY_SERIES.map(s=>{
         const now = last(s.hist);
         return [s.name, now, ...PERIODS.slice(1).map(p=>{
-          const past = s.hist[p.idx] ?? s.hist[0];
+          const past = s.hist[s.hist.length-1-p.ago] ?? s.hist[0];
           return (now-past)/Math.abs(past||1);
         }), status(s.name)];
       });
